@@ -4,14 +4,12 @@ import com.kzeo.dtrzmanager.model.DtrzArchive
 import com.kzeo.dtrzmanager.model.DtrzChunk
 import com.kzeo.dtrzmanager.model.DtrzEntry
 import com.kzeo.dtrzmanager.model.DtrzHeader
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 
 object DtrzParser {
@@ -66,12 +64,16 @@ object DtrzParser {
                 rawEntries.add(RawFileEntry(dirIdx, chkIdx, flags))
             }
 
-            // 6. Chunk Count Header (usually uint16 subCount=0 + uint16 chunkCount, or direct uint16 chunkCount)
-            val firstWord = readUInt16LE(raf)
-            val chunkCount = if (firstWord == 0) {
-                readUInt16LE(raf)
-            } else {
-                firstWord
+            // 6. Chunk Table Header
+            // DTRZ archives store a uint16 group-count followed by a uint16 chunk-count.
+            // In the supplied SF2 archives, group-count is 1 and chunk-count equals fileCount.
+            val groupCount = readUInt16LE(raf)
+            val chunkCount = readUInt16LE(raf)
+            if (groupCount > 1024) {
+                throw IllegalArgumentException("Jumlah grup chunk DTRZ tidak valid: $groupCount")
+            }
+            if (chunkCount <= 0 || chunkCount > 100_000) {
+                throw IllegalArgumentException("Jumlah chunk DTRZ tidak valid: $chunkCount")
             }
 
             // 7. Chunk Table (chunkCount * 16 bytes)
@@ -157,13 +159,23 @@ object DtrzParser {
             val b0 = rawSlice[0].toInt() and 0xFF
             val b1 = rawSlice[1].toInt() and 0xFF
 
-            // Check GZIP magic (1F 8B)
+            // DTRZ uses a 10-byte GZIP header followed by a raw DEFLATE stream.
+            // The usual GZIP trailer (CRC32 + ISIZE) is not stored in each chunk.
+            // Therefore GZIPInputStream cannot decode these chunks; strip the header
+            // and inflate the remaining bytes with nowrap=true.
             if (b0 == 0x1F && b1 == 0x8B) {
-                return try {
-                    GZIPInputStream(ByteArrayInputStream(rawSlice)).use { it.readBytes() }
-                } catch (_: Exception) {
-                    rawSlice
+                if (rawSlice.size <= 10) {
+                    throw IllegalArgumentException("Data GZIP chunk terlalu pendek.")
                 }
+                val deflatePayload = rawSlice.copyOfRange(10, rawSlice.size)
+                val decoded = inflateZlib(deflatePayload, nowrap = true)
+                    ?: throw IllegalArgumentException("Gagal mendekompresi DEFLATE pada chunk ${chunk.index}.")
+                if (chunk.uncompressedSize > 0L && decoded.size.toLong() != chunk.uncompressedSize) {
+                    throw IllegalArgumentException(
+                        "Ukuran chunk ${chunk.index} tidak cocok: ${decoded.size} / ${chunk.uncompressedSize} bytes."
+                    )
+                }
+                return decoded
             }
 
             // Check Zlib header (0x78 0x01 / 0x5E / 0x9C / 0xDA)
