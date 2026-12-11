@@ -69,12 +69,10 @@ object AssetHelper {
                     sb.append(if (c in 32..126) c.toChar() else '.')
                 }
             }
-            sb.append('
-')
+            sb.append('\n')
         }
         if (bytes.size > maxBytes) {
-            sb.append("
-... (${bytes.size - maxBytes} bytes lainnya)")
+            sb.append("\n... (${bytes.size - maxBytes} bytes lainnya)")
         }
         return sb.toString()
     }

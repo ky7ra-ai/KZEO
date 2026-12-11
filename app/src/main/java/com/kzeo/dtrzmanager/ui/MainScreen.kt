@@ -445,6 +445,7 @@ private fun AssetItemCard(
     onQuickReplace: () -> Unit
 ) {
     val icon = when (entry.category) {
+        AssetCategory.ALL -> Icons.Default.Folder
         AssetCategory.IMAGE -> Icons.Default.Image
         AssetCategory.XML_PLIST -> Icons.Default.Code
         AssetCategory.ATF -> Icons.Default.ViewInAr
